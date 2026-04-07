@@ -2,142 +2,210 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QMargins, QPoint, QPropertyAnimation, QTimer, Qt, QRect
+from PySide6.QtCore import QMargins, QPropertyAnimation, QTimer, Qt, QRect
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+
+# 事件类型 → (图标, 背景色, 边框色)
+THEME_MAP: dict[str, tuple[str, str, str]] = {
+    "Stop":              ("✅", "rgba(30, 90, 50, 210)",  "rgba(60, 180, 90, 60)"),
+    "task_complete":     ("✅", "rgba(30, 90, 50, 210)",  "rgba(60, 180, 90, 60)"),
+    "Notification":      ("🔔", "rgba(40, 42, 54, 220)",  "rgba(255, 255, 255, 25)"),
+    "ask":               ("❓", "rgba(30, 50, 110, 210)",  "rgba(80, 140, 255, 60)"),
+    "PermissionRequest": ("🔐", "rgba(100, 60, 20, 210)", "rgba(255, 180, 50, 60)"),
+    "permission":        ("🔐", "rgba(100, 60, 20, 210)", "rgba(255, 180, 50, 60)"),
+    "error":             ("❌", "rgba(100, 25, 25, 210)",  "rgba(255, 80, 80, 60)"),
+    "StopFailure":       ("❌", "rgba(100, 25, 25, 210)",  "rgba(255, 80, 80, 60)"),
+}
+
+DEFAULT_THEME = ("🔔", "rgba(40, 42, 54, 220)", "rgba(255, 255, 255, 25)")
+
+
+def _theme_for(event_type: str) -> tuple[str, str, str]:
+    return THEME_MAP.get(event_type, DEFAULT_THEME)
+
+BTN_STYLE = """
+    QPushButton {{
+        background: rgba(255, 255, 255, {normal});
+        color: #d0d0da;
+        border: none;
+        border-radius: 7px;
+        padding: 6px 14px;
+        font-size: 12px;
+        font-weight: 500;
+    }}
+    QPushButton:hover {{
+        background: rgba(255, 255, 255, {hover});
+        color: #ffffff;
+    }}
+"""
+
+BTN_ACCENT_STYLE = """
+    QPushButton {{
+        background: rgba(120, 90, 255, {normal});
+        color: #e0e0f0;
+        border: none;
+        border-radius: 7px;
+        padding: 6px 14px;
+        font-size: 12px;
+        font-weight: 500;
+    }}
+    QPushButton:hover {{
+        background: rgba(120, 90, 255, {hover});
+        color: #ffffff;
+    }}
+"""
 
 
 class ToastWidget(QFrame):
     def __init__(
         self,
-        duration_ms: int,
         on_view: Callable[[str], None],
         on_mark_read: Callable[[str], None],
+        on_choice: Callable[[str, str], None],
+        on_hidden: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
-        self._duration_ms = duration_ms
         self._on_view = on_view
         self._on_mark_read = on_mark_read
+        self._on_choice = on_choice
+        self._on_hidden = on_hidden
         self._event_id = ""
-        self._timer = QTimer(self)
-        self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self._slide_out)
 
         self.setWindowFlags(
-            Qt.WindowType.Tool
-            | Qt.WindowType.FramelessWindowHint
+            Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         # shadow
         shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(28)
-        shadow.setOffset(0, 4)
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 3)
         shadow.setColor(Qt.GlobalColor.black)
 
-        # inner card
+        # card
         self._card = QFrame()
         self._card.setObjectName("card")
         self._card.setGraphicsEffect(shadow)
-        self._card.setStyleSheet(
-            """
-            QFrame#card {
-                background: rgba(30, 30, 36, 220);
-                border: 1px solid rgba(255, 255, 255, 25);
-                border-radius: 16px;
-            }
-            """
-        )
 
-        card_layout = QVBoxLayout(self._card)
-        card_layout.setContentsMargins(QMargins(20, 18, 20, 16))
-        card_layout.setSpacing(10)
+        self._card_layout = QVBoxLayout(self._card)
+        self._card_layout.setContentsMargins(QMargins(22, 16, 22, 14))
+        self._card_layout.setSpacing(8)
 
-        # header row: icon + title
+        # header
         header = QHBoxLayout()
         header.setSpacing(10)
-        icon_label = QLabel("🔔")
-        icon_label.setStyleSheet("font-size: 20px; background: transparent; border: none;")
-        icon_label.setFixedWidth(28)
+        self._icon_label = QLabel("🔔")
+        self._icon_label.setFixedWidth(26)
+        self._icon_label.setStyleSheet("font-size: 18px; background: transparent; border: none;")
         self.title_label = QLabel()
-        self.title_label.setObjectName("title")
         self.title_label.setStyleSheet(
-            "color: #f0f0f5; font-size: 15px; font-weight: 600; background: transparent; border: none;"
+            "color: #f0f0f5; font-size: 14px; font-weight: 600; background: transparent; border: none;"
         )
-        header.addWidget(icon_label)
+        header.addWidget(self._icon_label)
         header.addWidget(self.title_label, 1)
-        card_layout.addLayout(header)
+        self._card_layout.addLayout(header)
 
         # summary
         self.summary_label = QLabel()
-        self.summary_label.setObjectName("summary")
         self.summary_label.setWordWrap(True)
-        self.summary_label.setMaximumWidth(340)
+        self.summary_label.setFixedWidth(400)
         self.summary_label.setStyleSheet(
-            "color: #a0a0b0; font-size: 13px; line-height: 1.4; background: transparent; border: none;"
+            "color: #b0b0c0; font-size: 13px; background: transparent; border: none;"
         )
-        card_layout.addWidget(self.summary_label)
+        self._card_layout.addWidget(self.summary_label)
 
-        # buttons
-        btn_style = """
-            QPushButton {
-                background: rgba(255, 255, 255, 18);
-                color: #d0d0da;
-                border: none;
-                border-radius: 8px;
-                padding: 7px 14px;
-                font-size: 12px;
-                font-weight: 500;
-            }
-            QPushButton:hover {
-                background: rgba(255, 255, 255, 35);
-                color: #ffffff;
-            }
-            QPushButton:pressed {
-                background: rgba(255, 255, 255, 10);
-            }
-        """
-        buttons = QHBoxLayout()
-        buttons.setSpacing(8)
-        self.view_button = QPushButton("View")
-        self.read_button = QPushButton("Mark Read")
-        self.close_button = QPushButton("✕")
-        self.close_button.setFixedWidth(34)
-        for b in (self.view_button, self.read_button, self.close_button):
-            b.setStyleSheet(btn_style)
-        buttons.addWidget(self.view_button)
-        buttons.addWidget(self.read_button)
-        buttons.addStretch(1)
-        buttons.addWidget(self.close_button)
-        card_layout.addLayout(buttons)
+        # button row (will be rebuilt per event)
+        self._button_row = QHBoxLayout()
+        self._button_row.setSpacing(8)
+        self._card_layout.addLayout(self._button_row)
+        self._buttons: list[QPushButton] = []
 
-        # wrap card in outer layout (transparent)
+        # outer
         outer = QVBoxLayout(self)
         outer.setContentsMargins(QMargins(0, 0, 0, 0))
         outer.addWidget(self._card)
 
-        self.view_button.clicked.connect(self._handle_view)
-        self.read_button.clicked.connect(self._handle_mark_read)
-        self.close_button.clicked.connect(self._slide_out)
-
-        # slide animation
+        # animation
         self._anim = QPropertyAnimation(self, b"geometry")
         self._anim.setDuration(280)
 
-    def show_event(self, event_id: str, title: str, summary: str) -> None:
+    def _clear_buttons(self) -> None:
+        for btn in self._buttons:
+            self._button_row.removeWidget(btn)
+            btn.deleteLater()
+        self._buttons.clear()
+
+    def _add_button(self, text: str, callback: Callable[[], None], accent: bool = False) -> None:
+        btn = QPushButton(text)
+        style = BTN_ACCENT_STYLE if accent else BTN_STYLE
+        btn.setStyleSheet(style.format(normal="18", hover="35"))
+        btn.clicked.connect(callback)
+        self._button_row.addWidget(btn)
+        self._buttons.append(btn)
+
+    def show_event(
+        self,
+        event_id: str,
+        title: str,
+        summary: str,
+        event_type: str = "",
+        options: list[dict[str, str]] | None = None,
+    ) -> None:
         self._event_id = event_id
         self.title_label.setText(title)
         self.summary_label.setText(summary)
+
+        # theme
+        icon, bg, border = _theme_for(event_type)
+        self._icon_label.setText(icon)
+        self._card.setStyleSheet(
+            f"""
+            QFrame#card {{
+                background: {bg};
+                border: 1px solid {border};
+                border-radius: 14px;
+            }}
+            """
+        )
+
+        # rebuild buttons
+        self._clear_buttons()
+
+        if options:
+            for i, opt in enumerate(options):
+                label = opt.get("label", f"选项 {i + 1}")
+                value = str(opt.get("value", label))
+                accent = opt.get("accent", "").lower() in ("true", "1", "yes")
+
+                def _make_cb(v: str) -> Callable[[], None]:
+                    def cb() -> None:
+                        self._handle_choice(v)
+                    return cb
+
+                self._add_button(label, _make_cb(value), accent=accent)
+            self._add_button("忽略", lambda: self._slide_out())
+        else:
+            self._add_button("查看", lambda: self._handle_view())
+            self._add_button("已读", lambda: self._handle_mark_read())
+            close = QPushButton("关闭")
+            close.setStyleSheet(BTN_STYLE.format(normal="18", hover="35"))
+            close.clicked.connect(self._slide_out)
+            self._button_row.addStretch(1)
+            self._button_row.addWidget(close)
+            self._buttons.append(close)
+
         self.adjustSize()
 
         screen = QGuiApplication.primaryScreen()
+        geometry = screen.geometry() if screen else self.geometry()
         available = screen.availableGeometry() if screen else self.geometry()
-        margin_top = 12
+        margin_top = 10
         final_x = available.x() + (available.width() - self.width()) // 2
         final_y = available.y() + margin_top
 
-        start_rect = QRect(final_x, available.y() - self.height(), self.width(), self.height())
+        start_rect = QRect(final_x, final_y - self.height(), self.width(), self.height())
         final_rect = QRect(final_x, final_y, self.width(), self.height())
 
         self._anim.stop()
@@ -148,34 +216,34 @@ class ToastWidget(QFrame):
         self.raise_()
         self.activateWindow()
         self._anim.start()
-        self._timer.start(self._duration_ms)
 
     def _slide_out(self) -> None:
-        self._timer.stop()
         screen = QGuiApplication.primaryScreen()
         available = screen.availableGeometry() if screen else self.geometry()
 
         self._anim.stop()
         self._anim.setStartValue(self.geometry())
         self._anim.setEndValue(QRect(self.x(), available.y() - self.height(), self.width(), self.height()))
+        try:
+            self._anim.finished.disconnect(self.hide)
+        except RuntimeError:
+            pass
         self._anim.finished.connect(self.hide)
         self._anim.start()
 
     def _handle_view(self) -> None:
-        self._timer.stop()
         self.hide()
         self._on_view(self._event_id)
 
     def _handle_mark_read(self) -> None:
-        self._timer.stop()
         self.hide()
         self._on_mark_read(self._event_id)
 
-    def enterEvent(self, event) -> None:  # type: ignore[override]
-        self._timer.stop()
-        super().enterEvent(event)
+    def _handle_choice(self, value: str) -> None:
+        self.hide()
+        self._on_choice(self._event_id, value)
 
-    def leaveEvent(self, event) -> None:  # type: ignore[override]
-        if self.isVisible():
-            self._timer.start(self._duration_ms)
-        super().leaveEvent(event)
+    def hideEvent(self, event) -> None:  # type: ignore[override]
+        super().hideEvent(event)
+        if self._on_hidden:
+            self._on_hidden()

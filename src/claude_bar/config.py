@@ -32,6 +32,17 @@ def ensure_runtime_dirs(config: AppConfig) -> None:
         config.database_path.parent.mkdir(parents=True, exist_ok=True)
 
 
+_DEFAULT_CONFIG = {
+    "host": "127.0.0.1",
+    "port": 45871,
+    "shared_secret": "",
+    "toast_duration_ms": 10000,
+    "mark_read_on_detail_open": True,
+    "max_history_items": 500,
+    "start_minimized_to_tray": True,
+}
+
+
 def load_config() -> AppConfig:
     config = AppConfig()
     config_path = get_default_config_path()
@@ -40,6 +51,8 @@ def load_config() -> AppConfig:
     config.database_path = db_path
 
     if not config_path.exists():
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(json.dumps(_DEFAULT_CONFIG, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         return config
 
     data = json.loads(config_path.read_text(encoding="utf-8"))

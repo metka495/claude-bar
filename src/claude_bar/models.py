@@ -12,7 +12,7 @@ class AppConfig:
     host: str = "127.0.0.1"
     port: int = 45871
     shared_secret: str = ""
-    toast_duration_ms: int = 6000
+    toast_duration_ms: int = 10000
     mark_read_on_detail_open: bool = True
     max_history_items: int = 500
     start_minimized_to_tray: bool = True
@@ -32,6 +32,7 @@ class NotificationEvent:
     raw_payload: str
     is_read: bool = False
     metadata: dict[str, Any] = field(default_factory=dict)
+    options: list[dict[str, str]] = field(default_factory=list)
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> "NotificationEvent":
@@ -47,6 +48,11 @@ class NotificationEvent:
         if not isinstance(metadata, dict):
             metadata = {"value": metadata}
 
+        options = payload.get("options") or []
+        if not isinstance(options, list):
+            options = []
+        options = [o for o in options if isinstance(o, dict) and o.get("label")]
+
         return cls(
             event_id=event_id,
             created_at=created_at,
@@ -58,4 +64,5 @@ class NotificationEvent:
             raw_payload="",
             is_read=False,
             metadata=metadata,
+            options=options,
         )

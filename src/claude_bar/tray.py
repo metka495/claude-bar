@@ -16,9 +16,9 @@ class TrayController:
     ) -> None:
         self.tray = QSystemTrayIcon(icon)
         self.menu = QMenu()
-        self.open_action = QAction("Open History")
-        self.read_action = QAction("Mark All Read")
-        self.quit_action = QAction("Quit")
+        self.open_action = QAction("通知历史")
+        self.read_action = QAction("全部已读")
+        self.quit_action = QAction("退出")
 
         self.open_action.triggered.connect(open_history)
         self.read_action.triggered.connect(mark_all_read)
@@ -40,5 +40,5 @@ class TrayController:
         self.tray.show()
 
     def update_unread(self, count: int) -> None:
-        suffix = f" ({count} unread)" if count else ""
+        suffix = f"（{count} 条未读）" if count else ""
         self.tray.setToolTip(f"Claude Bar{suffix}")

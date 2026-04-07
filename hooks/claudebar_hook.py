@@ -19,10 +19,12 @@ def _make_title(payload: dict, hook_event: str) -> str:
     if payload.get("title"):
         return str(payload["title"])
     labels = {
-        "Stop": "Claude finished",
-        "Notification": "Claude notification",
+        "Stop": "会话已完成",
+        "Notification": "Claude 通知",
+        "PermissionRequest": "需要权限确认",
+        "StopFailure": "会话异常终止",
     }
-    return labels.get(hook_event, "Claude event")
+    return labels.get(hook_event, "Claude 事件")
 
 
 def _make_summary(payload: dict, hook_event: str) -> str:
@@ -33,10 +35,12 @@ def _make_summary(payload: dict, hook_event: str) -> str:
         line = msg.strip().split("\n")[0]
         return line[:200] if len(line) > 200 else line
     labels = {
-        "Stop": "Session ended. Check Claude Bar for details.",
-        "Notification": "You have a new notification from Claude.",
+        "Stop": "Claude 已完成当前会话，可继续操作。",
+        "Notification": "收到一条新的 Claude 通知。",
+        "PermissionRequest": "Claude 需要你的确认才能继续。",
+        "StopFailure": "会话因错误终止，请查看详情。",
     }
-    return labels.get(hook_event, "Claude triggered an event.")
+    return labels.get(hook_event, "Claude 触发了一个事件。")
 
 
 def main() -> int:

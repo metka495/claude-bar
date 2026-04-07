@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import sys
+from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -32,7 +34,8 @@ class ClaudeBarApp:
         icon = self._build_icon()
         self.detail_window = DetailWindow(self.mark_read)
         self.detail_window.list_widget.currentItemChanged.connect(self._render_selected_item)
-        self.toast = ToastWidget(self.config.toast_duration_ms, self.open_event, self.mark_read)
+        self.toast = ToastWidget(self.open_event, self.mark_read, self.handle_choice, self._check_toast_queue)
+        self._toast_queue: deque[tuple[str, str, str, str, list]] = deque()
         self.tray = TrayController(icon, self.open_history, self.mark_all_read, self.quit)
         self.tray.show()
         self.refresh_ui()
@@ -41,6 +44,7 @@ class ClaudeBarApp:
             self.config.host,
             self.config.port,
             lambda payload: self.bridge.payload_received.emit(payload),
+            self.storage.get_user_choice,
         )
         self.server.start()
 
@@ -57,14 +61,26 @@ class ClaudeBarApp:
             stored = self.storage.get_event(event.event_id)
             self.refresh_ui()
             if stored is not None:
-                self.toast.show_event(stored["id"], stored["title"], stored["summary"])
+                options = json.loads(stored["options"]) if stored["options"] else []
+                self._enqueue_toast(stored["id"], stored["title"], stored["summary"], stored["event_type"], options)
         except Exception as exc:
-            self.tray.tray.showMessage("Claude Bar", f"Failed to handle event: {exc}", QSystemTrayIcon.MessageIcon.Warning)
+            self.tray.tray.showMessage("Claude Bar", f"处理事件失败: {exc}", QSystemTrayIcon.MessageIcon.Warning)
 
     def refresh_ui(self) -> None:
         events = self.storage.list_events()
         self.detail_window.refresh_events(events)
         self.tray.update_unread(self.storage.unread_count())
+
+    def _enqueue_toast(self, event_id: str, title: str, summary: str, event_type: str, options: list) -> None:
+        if self.toast.isVisible():
+            self._toast_queue.append((event_id, title, summary, event_type, options))
+        else:
+            self.toast.show_event(event_id, title, summary, event_type, options)
+
+    def _check_toast_queue(self) -> None:
+        if self._toast_queue and not self.toast.isVisible():
+            event_id, title, summary, event_type, options = self._toast_queue.popleft()
+            self.toast.show_event(event_id, title, summary, event_type, options)
 
     def open_history(self) -> None:
         self.refresh_ui()
@@ -82,6 +98,10 @@ class ClaudeBarApp:
         self.refresh_ui()
         if event is not None:
             self.detail_window.open_event(event)
+
+    def handle_choice(self, event_id: str, choice: str) -> None:
+        self.storage.set_user_choice(event_id, choice)
+        self.refresh_ui()
 
     def _render_selected_item(self, current, previous) -> None:
         if current is None:

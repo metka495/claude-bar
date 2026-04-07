@@ -13,6 +13,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+# 事件类型的中文标签
+EVENT_TYPE_LABELS: dict[str, str] = {
+    "Stop": "会话结束",
+    "task_complete": "任务完成",
+    "Notification": "通知",
+    "PermissionRequest": "权限请求",
+    "permission": "权限请求",
+    "error": "错误",
+    "StopFailure": "异常终止",
+    "SessionStart": "会话开始",
+}
+
 DARK_STYLE = """
 QWidget#detail-root {
     background: #1a1a22;
@@ -80,12 +92,16 @@ QPushButton#mark-read:disabled {
 """
 
 
+def _event_label(event_type: str) -> str:
+    return EVENT_TYPE_LABELS.get(event_type, event_type)
+
+
 class DetailWindow(QWidget):
     def __init__(self, on_mark_read) -> None:
         super().__init__()
         self._on_mark_read = on_mark_read
         self._current_event_id = ""
-        self.setWindowTitle("Claude Bar")
+        self.setWindowTitle("Claude Bar — 通知历史")
         self.resize(960, 580)
         self.setObjectName("detail-root")
         self.setStyleSheet(DARK_STYLE)
@@ -108,7 +124,7 @@ class DetailWindow(QWidget):
         right_layout.setContentsMargins(28, 24, 28, 20)
         right_layout.setSpacing(8)
 
-        self.title_label = QLabel("Select a notification")
+        self.title_label = QLabel("选择一条通知")
         self.title_label.setObjectName("title")
         self.title_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.title_label.setWordWrap(True)
@@ -120,10 +136,10 @@ class DetailWindow(QWidget):
         self.body_edit = QTextEdit()
         self.body_edit.setObjectName("body")
         self.body_edit.setReadOnly(True)
-        self.body_edit.setPlaceholderText("Message body will appear here...")
+        self.body_edit.setPlaceholderText("消息内容将显示在这里...")
 
         actions = QHBoxLayout()
-        self.mark_read_button = QPushButton("Mark Read")
+        self.mark_read_button = QPushButton("标记已读")
         self.mark_read_button.setObjectName("mark-read")
         self.mark_read_button.clicked.connect(self._mark_current_read)
         actions.addWidget(self.mark_read_button)
@@ -182,13 +198,14 @@ class DetailWindow(QWidget):
     def _render_event(self, event) -> None:
         self._current_event_id = event["id"]
         self.title_label.setText(event["title"])
-        self.meta_label.setText(f"{event['created_at']}  ·  {event['event_type']}  ·  {event['source']}")
+        label = _event_label(event["event_type"])
+        self.meta_label.setText(f"{event['created_at']}  ·  {label}  ·  {event['source']}")
         self.body_edit.setPlainText(event["body"])
         self.mark_read_button.setEnabled(not bool(event["is_read"]))
 
     def _render_empty(self) -> None:
         self._current_event_id = ""
-        self.title_label.setText("No notifications")
+        self.title_label.setText("暂无通知")
         self.meta_label.setText("")
         self.body_edit.clear()
         self.mark_read_button.setEnabled(False)
