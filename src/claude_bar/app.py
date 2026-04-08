@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sys
-from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -34,8 +33,13 @@ class ClaudeBarApp:
         icon = self._build_icon()
         self.detail_window = DetailWindow(self.mark_read)
         self.detail_window.list_widget.currentItemChanged.connect(self._render_selected_item)
-        self.toast = ToastWidget(self.open_event, self.mark_read, self.handle_choice, self._check_toast_queue)
-        self._toast_queue: deque[tuple[str, str, str, str, list]] = deque()
+        self.toast = ToastWidget(
+            self.open_event,
+            self.mark_read,
+            self.handle_choice,
+            None,  # No longer need queue callback
+            self.config.toast_duration_ms,
+        )
         self.tray = TrayController(icon, self.open_history, self.mark_all_read, self.quit)
         self.tray.show()
         self.refresh_ui()
@@ -72,15 +76,10 @@ class ClaudeBarApp:
         self.tray.update_unread(self.storage.unread_count())
 
     def _enqueue_toast(self, event_id: str, title: str, summary: str, event_type: str, options: list) -> None:
-        if self.toast.isVisible():
-            self._toast_queue.append((event_id, title, summary, event_type, options))
-        else:
-            self.toast.show_event(event_id, title, summary, event_type, options)
-
-    def _check_toast_queue(self) -> None:
-        if self._toast_queue and not self.toast.isVisible():
-            event_id, title, summary, event_type, options = self._toast_queue.popleft()
-            self.toast.show_event(event_id, title, summary, event_type, options)
+        # If current toast has options (waiting for user choice), don't replace it
+        if self.toast.isVisible() and self.toast.has_options():
+            return
+        self.toast.show_event(event_id, title, summary, event_type, options)
 
     def open_history(self) -> None:
         self.refresh_ui()

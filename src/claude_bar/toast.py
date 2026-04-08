@@ -64,6 +64,7 @@ class ToastWidget(QFrame):
         on_mark_read: Callable[[str], None],
         on_choice: Callable[[str, str], None],
         on_hidden: Callable[[], None] | None = None,
+        duration_ms: int = 10000,
     ) -> None:
         super().__init__()
         self._on_view = on_view
@@ -71,20 +72,25 @@ class ToastWidget(QFrame):
         self._on_choice = on_choice
         self._on_hidden = on_hidden
         self._event_id = ""
+        self._duration_ms = duration_ms
+        self._has_options = False
+        self._is_showing = False
+        self._auto_close_timer = QTimer(self)
+        self._auto_close_timer.setSingleShot(True)
+        self._auto_close_timer.timeout.connect(self._slide_out)
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
 
-        # shadow
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(24)
         shadow.setOffset(0, 3)
         shadow.setColor(Qt.GlobalColor.black)
 
-        # card
         self._card = QFrame()
         self._card.setObjectName("card")
         self._card.setGraphicsEffect(shadow)
@@ -93,7 +99,6 @@ class ToastWidget(QFrame):
         self._card_layout.setContentsMargins(QMargins(22, 16, 22, 14))
         self._card_layout.setSpacing(8)
 
-        # header
         header = QHBoxLayout()
         header.setSpacing(10)
         self._icon_label = QLabel("🔔")
@@ -107,7 +112,6 @@ class ToastWidget(QFrame):
         header.addWidget(self.title_label, 1)
         self._card_layout.addLayout(header)
 
-        # summary
         self.summary_label = QLabel()
         self.summary_label.setWordWrap(True)
         self.summary_label.setFixedWidth(400)
@@ -116,18 +120,15 @@ class ToastWidget(QFrame):
         )
         self._card_layout.addWidget(self.summary_label)
 
-        # button row (will be rebuilt per event)
         self._button_row = QHBoxLayout()
         self._button_row.setSpacing(8)
         self._card_layout.addLayout(self._button_row)
         self._buttons: list[QPushButton] = []
 
-        # outer
         outer = QVBoxLayout(self)
         outer.setContentsMargins(QMargins(0, 0, 0, 0))
         outer.addWidget(self._card)
 
-        # animation
         self._anim = QPropertyAnimation(self, b"geometry")
         self._anim.setDuration(280)
 
@@ -153,11 +154,15 @@ class ToastWidget(QFrame):
         event_type: str = "",
         options: list[dict[str, str]] | None = None,
     ) -> None:
+        self._auto_close_timer.stop()
+        self._anim.stop()
+
         self._event_id = event_id
+        self._has_options = bool(options and len(options) > 0)
+        self._is_showing = True
         self.title_label.setText(title)
         self.summary_label.setText(summary)
 
-        # theme
         icon, bg, border = _theme_for(event_type)
         self._icon_label.setText(icon)
         self._card.setStyleSheet(
@@ -170,7 +175,6 @@ class ToastWidget(QFrame):
             """
         )
 
-        # rebuild buttons
         self._clear_buttons()
 
         if options:
@@ -185,7 +189,7 @@ class ToastWidget(QFrame):
                     return cb
 
                 self._add_button(label, _make_cb(value), accent=accent)
-            self._add_button("忽略", lambda: self._slide_out())
+            self._add_button("忽略", lambda: self._handle_choice("__ignore__"))
         else:
             self._add_button("查看", lambda: self._handle_view())
             self._add_button("已读", lambda: self._handle_mark_read())
@@ -199,23 +203,25 @@ class ToastWidget(QFrame):
         self.adjustSize()
 
         screen = QGuiApplication.primaryScreen()
-        geometry = screen.geometry() if screen else self.geometry()
         available = screen.availableGeometry() if screen else self.geometry()
         margin_top = 10
         final_x = available.x() + (available.width() - self.width()) // 2
         final_y = available.y() + margin_top
 
-        start_rect = QRect(final_x, final_y - self.height(), self.width(), self.height())
-        final_rect = QRect(final_x, final_y, self.width(), self.height())
+        if not self.isVisible():
+            start_rect = QRect(final_x, final_y - self.height(), self.width(), self.height())
+            self._anim.setStartValue(start_rect)
+            self._anim.setEndValue(QRect(final_x, final_y, self.width(), self.height()))
+            self.setGeometry(start_rect)
+            self._anim.start()
+        else:
+            self.setGeometry(final_x, final_y, self.width(), self.height())
 
-        self._anim.stop()
-        self._anim.setStartValue(start_rect)
-        self._anim.setEndValue(final_rect)
-        self.setGeometry(start_rect)
+        if not options:
+            self._auto_close_timer.start(self._duration_ms)
+
         self.show()
         self.raise_()
-        self.activateWindow()
-        self._anim.start()
 
     def _slide_out(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -243,7 +249,11 @@ class ToastWidget(QFrame):
         self.hide()
         self._on_choice(self._event_id, value)
 
-    def hideEvent(self, event) -> None:  # type: ignore[override]
+    def hideEvent(self, event) -> None:
         super().hideEvent(event)
+        self._is_showing = False
         if self._on_hidden:
             self._on_hidden()
+
+    def has_options(self) -> bool:
+        return self._has_options

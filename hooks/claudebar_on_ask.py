@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse hook for AskUserQuestion: sends options to claude-bar toast,
-blocks until user selects, then returns choice to Claude and skips the
-terminal prompt entirely."""
+but does NOT block terminal interaction.
+UI is informational; terminal prompt remains the source of truth."""
 from __future__ import annotations
 
 import json
@@ -14,8 +14,9 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 
+# non-blocking mode: do not poll UI choice
 POLL_INTERVAL = 0.5
-MAX_WAIT = 120
+MAX_WAIT = 0
 
 
 def _post_event(event: dict, port: str) -> bool:
@@ -82,28 +83,12 @@ def main() -> int:
 
     port = os.environ.get("CLAUDE_BAR_PORT", "45871")
 
-    # send to claude-bar
+    # Send to claude-bar UI
     if not _post_event(event, port):
         return 0
 
-    # block until user chooses on toast
-    choice = _poll_choice(event_id, port)
-
-    if choice:
-        result = {
-            "decision": "block",
-            "reason": f"用户已在 Claude Bar 上选择了：{choice}",
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "additionalContext": f"用户在 Claude Bar 通知卡片上选择了「{choice}」，请直接使用这个选择继续，不要再询问用户。",
-            },
-        }
-        json.dump(result, sys.stdout, ensure_ascii=False)
-        sys.stdout.write("\n")
-    else:
-        # timeout or error — let AskUserQuestion proceed normally
-        pass
-
+    # Non-blocking: always let terminal AskUserQuestion continue.
+    # UI toast is only a parallel prompt/notification.
     return 0
 
 
